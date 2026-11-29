@@ -1,0 +1,1842 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Бумажный Магнат 3D — P2P + Войс-чат</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    window.__THREE_SOURCES = [
+      "https://unpkg.com/three@0.128.0/build/three.min.js",
+      "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+    ];
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800;900&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0f172a; font-family: 'Inter', sans-serif; touch-action: none; }
+    #canvas-container { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    .hud-pill {
+      background: rgba(15, 23, 42, 0.84);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+    }
+
+    #joystick-zone { position: fixed; inset: 0; z-index: 10; pointer-events: auto; }
+    #joystick-base {
+      position: fixed; width: 112px; height: 112px; border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.08);
+      transform: translate(-50%, -50%); pointer-events: none; display: none; opacity: 0.25; z-index: 11;
+    }
+    #joystick-knob {
+      position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.85); transform: translate(-50%, -50%);
+      box-shadow: 0 2px 10px rgba(0,0,0,0.4);
+    }
+
+    .world-label {
+      position: fixed; transform: translate(-50%, -50%); pointer-events: none; z-index: 8;
+      text-align: center; white-space: nowrap; transition: opacity 0.15s;
+    }
+    .speech-bubble {
+      position: fixed; transform: translate(-50%, -100%); pointer-events: none; z-index: 25;
+      background: #ffffff; color: #0f172a; font-weight: 800; font-size: 13px;
+      padding: 6px 12px; border-radius: 14px; border: 2px solid #ef4444;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.45); white-space: nowrap;
+      animation: popIn 0.2s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+    }
+    .speech-bubble::after {
+      content: ''; position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%);
+      border-width: 8px 7px 0; border-style: solid; border-color: #ef4444 transparent transparent;
+    }
+    @keyframes popIn { from { transform: translate(-50%, -80%) scale(0.6); opacity: 0; } to { transform: translate(-50%, -100%) scale(1); opacity: 1; } }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); backdrop-filter: blur(8px);
+      z-index: 40; display: none; align-items: center; justify-content: center; padding: 14px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: 100%; max-width: 430px; max-height: 86vh; overflow-y: auto;
+      background: #0f172a; border: 1px solid rgba(255,255,255,0.16); border-radius: 22px;
+      padding: 16px; color: #f8fafc; box-shadow: 0 20px 50px rgba(0,0,0,0.65);
+      touch-action: pan-y;
+    }
+    .modal-card * { touch-action: pan-y; }
+    input[type="text"] { user-select: text; -webkit-user-select: text; touch-action: auto; }
+    .btn-press:active { transform: scale(0.96); }
+    .mic-pulse { animation: pulseRing 1.3s infinite; }
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+      70% { box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+  </style>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+<div id="joystick-zone"></div>
+<div id="joystick-base"><div id="joystick-knob"></div></div>
+<div id="labels-layer"></div>
+<div id="bubbles-layer"></div>
+<audio id="remote-voice-audio" autoplay playsinline></audio>
+
+<!-- Верхняя однострочная панель HUD -->
+<div class="fixed top-0 left-0 right-0 z-30 px-2.5 pt-2.5 flex items-center justify-between gap-1.5 pointer-events-none">
+  <div class="hud-pill rounded-2xl px-3 py-1.5 flex items-center gap-2.5 pointer-events-auto">
+    <div class="flex items-center gap-1">
+      <span class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-400 flex items-center justify-center text-xs font-black">$</span>
+      <span id="hud-money" class="text-white font-black text-sm tracking-tight">150</span>
+    </div>
+    <div class="h-4 w-px bg-white/15"></div>
+    <div class="flex flex-col">
+      <div class="flex items-center gap-1.5 text-[11px] font-extrabold leading-none">
+        <span id="hud-level" class="text-amber-400">Ур. 1/20</span>
+        <span id="hud-progress-pct" class="text-sky-400">0%</span>
+      </div>
+      <div class="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
+        <div id="hud-progress-bar" class="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-300" style="width: 0%"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Кнопки управления -->
+  <div class="flex items-center gap-1.5 pointer-events-auto">
+    <button id="btn-mic-hud" onclick="toggleVoiceChat()" class="hud-pill btn-press w-9 h-9 rounded-xl flex items-center justify-center text-base text-slate-300" title="Голосовой чат">🔇</button>
+    <button onclick="openModal('modal-mp')" id="btn-mp-hud" class="hud-pill btn-press px-2.5 h-9 rounded-xl flex items-center gap-1 text-xs font-extrabold text-sky-300 border-sky-500/40">
+      <span id="mp-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+      <span>👥</span>
+    </button>
+    <button onclick="openModal('modal-upgrades')" class="btn-press px-2.5 h-9 rounded-xl bg-amber-500 text-slate-950 font-black text-xs shadow-lg flex items-center gap-1">⚡</button>
+    <button onclick="openModal('modal-bots')" class="btn-press px-2.5 h-9 rounded-xl bg-sky-500 text-slate-950 font-black text-xs shadow-lg flex items-center gap-1">🤖</button>
+    <button onclick="openModal('modal-settings')" class="hud-pill btn-press w-9 h-9 rounded-xl flex items-center justify-center text-sm text-slate-200">⚙️</button>
+  </div>
+</div>
+
+<!-- Счёт двоих игроков (появляется при подключении друга) -->
+<div id="coop-scoreboard" class="hidden fixed top-14 left-1/2 -translate-x-1/2 z-20 hud-pill rounded-full px-3.5 py-1 flex items-center gap-3 text-[11px] font-extrabold pointer-events-none">
+  <span class="text-cyan-300"><span id="score-p1-name">Ты</span>: <b id="score-p1" class="text-white">0</b></span>
+  <span id="combo-badge" class="hidden px-2 py-0.5 rounded-full bg-orange-500 text-white text-[10px] animate-bounce">🔥 КОМБО x2</span>
+  <span class="text-rose-300"><span id="score-p2-name">Друг</span>: <b id="score-p2" class="text-white">0</b></span>
+</div>
+
+<!-- Нижний компактный статус-бар -->
+<div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-sm pointer-events-none">
+  <div id="vacuum-banner" class="mx-auto mb-1.5 w-fit hud-pill rounded-full px-3 py-0.5 text-[11px] font-bold text-sky-300 flex items-center gap-1.5">
+    <span>🤖 Пылесос: Моет полы (осторожно, след!)</span>
+  </div>
+  <div class="hud-pill rounded-2xl px-4 py-2">
+    <div class="flex items-center justify-between text-xs font-extrabold mb-1">
+      <span class="text-slate-200">Рулоны: <span id="hud-stack" class="text-amber-400">0 / 8</span></span>
+      <span id="hud-balance-text" class="text-emerald-400">Баланс: Норма</span>
+    </div>
+    <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+      <div id="hud-balance-bar" class="h-full bg-emerald-400 transition-all duration-100" style="width: 100%"></div>
+    </div>
+  </div>
+</div>
+
+<!-- МОДАЛЬНОЕ ОКНО: МУЛЬТИПЛЕЕР FIREBASE + ВОЙС-ЧАТ -->
+<div id="modal-mp" class="modal-backdrop">
+  <div class="modal-card space-y-3">
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 class="text-base font-black text-white">👥 Игра с другом + Войс-чат</h2>
+        <p class="text-[11px] text-slate-400">Firebase P2P WebRTC • Прямая связь без серверов</p>
+      </div>
+      <button onclick="closeModals()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+    </div>
+
+    <div class="bg-slate-900/90 border border-slate-700/70 rounded-xl p-3 flex items-center justify-between gap-2">
+      <div>
+        <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Статус сети Firebase</div>
+        <div id="mp-status-text" class="text-xs font-extrabold text-amber-400 mt-0.5">Подключение к базе...</div>
+        <div class="text-[11px] text-sky-400 mt-0.5">Твоё имя: <b id="mp-my-name">Игрок</b> (<span id="mp-role-badge">Ожидание</span>)</div>
+      </div>
+      <button onclick="reconnectRoom()" class="btn-press px-3 py-2 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-extrabold">🔄 Реконнект</button>
+    </div>
+
+    <div class="bg-slate-900/90 border border-slate-700/70 rounded-xl p-3 space-y-2.5">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-extrabold text-amber-300">🔑 Код вашей комнаты</span>
+        <span id="mp-peer-badge" class="text-[11px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 font-bold">Ждём напарника...</span>
+      </div>
+      <p class="text-[11px] text-slate-400 leading-snug">Введите одинаковый код с другом (по умолчанию <b>SKLAD-DRUZYA</b>) — игра сама свяжет ваши телефоны:</p>
+      <div class="flex gap-2">
+        <input id="mp-room-input" type="text" value="SKLAD-DRUZYA" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-black text-amber-400 uppercase tracking-wider outline-none" />
+        <button onclick="joinCustomRoom()" class="btn-press px-4 py-2 rounded-xl bg-indigo-500 text-white font-extrabold text-xs">Войти</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2 pt-1">
+        <button onclick="inviteTelegram()" class="btn-press py-2.5 px-3 rounded-xl bg-sky-500 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5">📨 Позвать в Telegram</button>
+        <button onclick="copyInviteLink()" class="btn-press py-2.5 px-3 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5">🔗 Копировать ссылку</button>
+      </div>
+    </div>
+
+    <div class="bg-slate-900/90 border border-slate-700/70 rounded-xl p-3 space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-extrabold text-emerald-300">🎙️ Голосовой чат (WebRTC Audio)</span>
+        <span id="voice-status-badge" class="text-[11px] font-bold text-slate-400">Микрофон выкл</span>
+      </div>
+      <p class="text-[11px] text-slate-400">Голос передаётся напрямую между телефонами с шумоподавлением. Нажмите кнопку ниже или значок 🔇 вверху экрана.</p>
+      <button id="btn-voice-modal" onclick="toggleVoiceChat()" class="btn-press w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs">🎙️ Включить микрофон</button>
+    </div>
+
+    <div class="bg-amber-500/10 border border-amber-500/25 rounded-xl p-2.5 text-[11px] text-amber-200/90 space-y-1">
+      <div class="font-extrabold text-amber-300">🔥 Механики игры вдвоём:</div>
+      <div>• <b>Таран напарника:</b> врежься в друга с разбегу — выбьешь его рулоны на пол и сможешь забрать себе!</div>
+      <div>• <b>Комбо-погрузка x2:</b> встаньте вдвоём в одну зону рампы для двойной скорости загрузки фуры.</div>
+    </div>
+  </div>
+</div>
+
+<!-- МОДАЛЬНОЕ ОКНО: УЛУЧШЕНИЯ СКЛАДА -->
+<div id="modal-upgrades" class="modal-backdrop">
+  <div class="modal-card space-y-3">
+    <div class="flex items-center justify-between">
+      <h2 class="text-base font-black text-amber-400">⚡ Улучшения склада</h2>
+      <button onclick="closeModals()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+    </div>
+    <div id="upgrades-list" class="space-y-2"></div>
+  </div>
+</div>
+
+<!-- МОДАЛЬНОЕ ОКНО: ТАЛАНТЫ БОТОВ -->
+<div id="modal-bots" class="modal-backdrop">
+  <div class="modal-card space-y-3">
+    <div class="flex items-center justify-between">
+      <h2 class="text-base font-black text-sky-400">🤖 Таланты авто-грузчиков</h2>
+      <button onclick="closeModals()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+    </div>
+    <div id="bots-talents-list" class="space-y-2"></div>
+  </div>
+</div>
+
+<!-- МОДАЛЬНОЕ ОКНО: НАСТРОЙКИ И ОЗВУЧКА -->
+<div id="modal-settings" class="modal-backdrop">
+  <div class="modal-card space-y-3">
+    <div class="flex items-center justify-between">
+      <h2 class="text-base font-black text-white">⚙️ Настройки и Озвучка</h2>
+      <button onclick="closeModals()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+    </div>
+
+    <div class="bg-slate-900 rounded-xl p-3 space-y-2.5 border border-slate-800">
+      <div class="text-xs font-extrabold text-amber-300">🕹️ Мобильный джойстик</div>
+      <div>
+        <div class="flex justify-between text-[11px] text-slate-300 mb-1"><span>Чувствительность</span><b id="val-sens">1.2x</b></div>
+        <input type="range" min="0.6" max="2.2" step="0.1" value="1.2" oninput="updateJoySetting('sens', this.value)" class="w-full accent-amber-400">
+      </div>
+      <div>
+        <div class="flex justify-between text-[11px] text-slate-300 mb-1"><span>Прозрачность (еле заметный)</span><b id="val-opac">25%</b></div>
+        <input type="range" min="0.05" max="0.8" step="0.05" value="0.25" oninput="updateJoySetting('opac', this.value)" class="w-full accent-amber-400">
+      </div>
+    </div>
+
+    <div class="bg-slate-900 rounded-xl p-3 space-y-2 border border-slate-800">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-extrabold text-emerald-300">🎨 Смена карты (из 20 текстур)</span>
+        <span id="settings-map-name" class="text-[11px] text-slate-400">Карта 1/20</span>
+      </div>
+      <div class="flex gap-2">
+        <button onclick="changeLevelTheme(-1)" class="btn-press flex-1 py-2 rounded-lg bg-slate-800 text-xs font-bold">◀ Пред. карта</button>
+        <button onclick="changeLevelTheme(1)" class="btn-press flex-1 py-2 rounded-lg bg-slate-800 text-xs font-bold">След. карта ▶</button>
+      </div>
+    </div>
+
+    <div class="bg-slate-900 rounded-xl p-3 space-y-2 border border-slate-800">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-extrabold text-rose-400">🤬 Озвучка нелепых действий</span>
+        <button onclick="triggerFunnySpeech('fall', true)" class="btn-press px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-[11px] font-bold">🔊 Тест</button>
+      </div>
+      <p class="text-[11px] text-slate-400">Работает встроенный голос + можно загрузить свои MP3/WAV файлы:</p>
+      <div class="grid grid-cols-2 gap-2 text-[11px]">
+        <label class="btn-press bg-slate-800 border border-slate-700 rounded-lg p-2 text-center cursor-pointer font-bold">
+          📂 Падение стопки
+          <input type="file" accept="audio/*" class="hidden" onchange="loadCustomAudio('fall', this)">
+        </label>
+        <label class="btn-press bg-slate-800 border border-slate-700 rounded-lg p-2 text-center cursor-pointer font-bold">
+          📂 Таран напарника
+          <input type="file" accept="audio/*" class="hidden" onchange="loadCustomAudio('ram', this)">
+        </label>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ОВЕРЛЕЙ ЗАВЕРШЕНИЯ УРОВНЯ -->
+<div id="modal-victory" class="modal-backdrop">
+  <div class="modal-card text-center space-y-3">
+    <div class="text-4xl">🏆</div>
+    <h2 class="text-xl font-black text-amber-400">Смена полностью автоматизирована!</h2>
+    <p id="victory-subtitle" class="text-xs text-slate-300">Все 4 рампы прокачаны до 10 уровня и работают на максимуме.</p>
+    <div id="victory-coop-mvp" class="hidden bg-slate-900 border border-amber-500/30 rounded-xl p-2.5 text-xs font-extrabold text-amber-300"></div>
+    <button onclick="nextLevel()" class="btn-press w-full py-3 rounded-xl bg-gradient-to-r from-amber-400 to-emerald-400 text-slate-950 font-black text-sm">Перейти на следующую карту ➔</button>
+  </div>
+</div>
+
+<script>
+// ==================== 1. КОНФИГУРАЦИЯ FIREBASE И TELEGRAM ====================
+const FIREBASE_DB_URL = "https://game-a3f18-default-rtdb.firebaseio.com";
+
+const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+let myPlayerName = "Грузчик_" + Math.floor(100 + Math.random() * 899);
+let startRoomParam = "";
+
+if (tg) {
+  try {
+    tg.ready();
+    tg.expand();
+    if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+    const u = tg.initDataUnsafe && tg.initDataUnsafe.user;
+    if (u && u.first_name) myPlayerName = u.first_name;
+    if (tg.initDataUnsafe && tg.initDataUnsafe.start_param) {
+      startRoomParam = tg.initDataUnsafe.start_param;
+    }
+  } catch (e) {}
+}
+
+const urlParams = new URLSearchParams(window.location.search);
+if (urlParams.get("room")) startRoomParam = urlParams.get("room");
+
+// ==================== 2. ТЕКСТУРНЫЕ ТЕМЫ (20 КАРТ) ====================
+const MAP_THEMES = [
+  { name: "Бумажный комбинат №1", floor: "#525866", line: "#facc15", wall: "#334155", light: 0xffffff, fog: 0x1e293b },
+  { name: "Ночная смена (Цех Б)", floor: "#283044", line: "#38bdf8", wall: "#1e293b", light: 0xdbeafe, fog: 0x0f172a },
+  { name: "Крафт-ангар Южный", floor: "#6b5b4b", line: "#fb923c", wall: "#44382c", light: 0xffedd5, fog: 0x292118 },
+  { name: "Зимний терминал Север", floor: "#64748b", line: "#22d3ee", wall: "#475569", light: 0xe0f2fe, fog: 0x1e293b },
+  { name: "Экспортный док Балтика", floor: "#3f4e4f", line: "#a3e635", wall: "#2c3639", light: 0xecfccb, fog: 0x1a2224 },
+  { name: "Цех мелованной бумаги", floor: "#5c5470", line: "#f472b6", wall: "#352f44", light: 0xfce7f3, fog: 0x1f1b29 },
+  { name: "Логистический хаб Восток", floor: "#4a5568", line: "#fbbf24", wall: "#2d3748", light: 0xfef3c7, fog: 0x1a202c },
+  { name: "Картонажный завод №4", floor: "#5f503f", line: "#fde047", wall: "#3e3326", light: 0xfef9c3, fog: 0x231d15 },
+  { name: "Склад рулонного офсета", floor: "#3b4252", line: "#88c0d0", wall: "#2e3440", light: 0xe5e9f0, fog: 0x1b1f27 },
+  { name: "Терминал Таможенный", floor: "#4c566a", line: "#ebcb8b", wall: "#3b4252", light: 0xfaf0d7, fog: 0x212630 },
+  { name: "Целлюлозный корпус А", floor: "#57534e", line: "#f97316", wall: "#292524", light: 0xffedd5, fog: 0x1c1917 },
+  { name: "Ночной экспресс-док", floor: "#1e293b", line: "#a855f7", wall: "#0f172a", light: 0xf3e8ff, fog: 0x090d16 },
+  { name: "Ангар гофрокартона", floor: "#655849", line: "#eab308", wall: "#3f362c", light: 0xfef08a, fog: 0x221d17 },
+  { name: "Полярный склад №9", floor: "#718096", line: "#38bdf8", wall: "#4a5568", light: 0xf0f9ff, fog: 0x242c37 },
+  { name: "Фабрика упаковки Про", floor: "#475569", line: "#34d399", wall: "#334155", light: 0xd1fae5, fog: 0x19212c },
+  { name: "Железнодорожный тупик", floor: "#52525b", line: "#facc15", wall: "#27272a", light: 0xfef9c3, fog: 0x18181b },
+  { name: "Сектор Супер-Каландр", floor: "#3f3f46", line: "#fb7185", wall: "#27272a", light: 0xffe4e6, fog: 0x18181b },
+  { name: "Бумажный резерв Центр", floor: "#5b554c", line: "#4ade80", wall: "#38342e", light: 0xdcfce7, fog: 0x1f1d19 },
+  { name: "Транзитный порт Нева", floor: "#374151", line: "#60a5fa", wall: "#1f2937", light: 0xdbeafe, fog: 0x111827 },
+  { name: "Главный мегасклад 20", floor: "#45403b", line: "#f59e0b", wall: "#292522", light: 0xfef3c7, fog: 0x171412 }
+];
+
+// ==================== 3. СОСТОЯНИЕ ИГРЫ И ЭКОНОМИКИ ====================
+const state = {
+  money: 150,
+  level: 1,
+  scoreP1: 0,
+  scoreP2: 0,
+  upgrades: {
+    capacity: { name: "Грузоподъёмность", desc: "+2 рулона в стопку", level: 1, max: 15, baseCost: 60, mult: 1.55 },
+    speed: { name: "Скорость бега", desc: "+10% скорости", level: 1, max: 12, baseCost: 75, mult: 1.6 },
+    conveyor: { name: "Скорость станка", desc: "Быстрее выпуск рулонов", level: 1, max: 12, baseCost: 90, mult: 1.65 },
+    price: { name: "Цена рулона", desc: "+25% к доходу с отгрузки", level: 1, max: 15, baseCost: 110, mult: 1.7 }
+  },
+  botTalents: {
+    speed: { name: "Скороходы", desc: "+15% скорость всех ботов", level: 1, max: 10, baseCost: 180, mult: 1.7 },
+    capacity: { name: "Тяжеловесы", desc: "+1 рулон в стопку ботов", level: 1, max: 8, baseCost: 240, mult: 1.85 },
+    loadSpeed: { name: "Турбо-погрузка", desc: "Боты быстрее грузят фуру", level: 1, max: 10, baseCost: 210, mult: 1.75 },
+    magnet: { name: "Пылесос-турбо", desc: "Ускоряет сбор упавших рулонов", level: 1, max: 8, baseCost: 200, mult: 1.75 }
+  },
+  ramps: [
+    { id: 0, x: 7.5, z: -6.5, unlocked: true, level: 1, hasBot: false, unlockCost: 0, botCost: 140, baseUpCost: 95, truckTimer: 0, truckProgress: 0 },
+    { id: 1, x: 7.5, z: -1.5, unlocked: false, level: 0, hasBot: false, unlockCost: 420, botCost: 350, baseUpCost: 220, truckTimer: 0, truckProgress: 0 },
+    { id: 2, x: 7.5, z: 3.5, unlocked: false, level: 0, hasBot: false, unlockCost: 1450, botCost: 900, baseUpCost: 520, truckTimer: 0, truckProgress: 0 },
+    { id: 3, x: 7.5, z: 8.5, unlocked: false, level: 0, hasBot: false, unlockCost: 4200, botCost: 2200, baseUpCost: 1200, truckTimer: 0, truckProgress: 0 }
+  ],
+  joy: { sens: 1.2, opac: 0.25 },
+  levelCompleted: false
+};
+
+function getUpgradeCost(u) { return Math.floor(u.baseCost * Math.pow(u.mult, u.level - 1)); }
+function getRampUpgradeCost(r) { return Math.floor(r.baseUpCost * Math.pow(1.48, Math.max(0, r.level - 1))); }
+function getMaxCapacity() { return 6 + state.upgrades.capacity.level * 2; }
+function getPlayerSpeed() { return 6.4 * (1 + (state.upgrades.speed.level - 1) * 0.08); }
+function getRollPrice() { return Math.floor((14 + (state.level - 1) * 5) * (1 + (state.upgrades.price.level - 1) * 0.25)); }
+
+function canUnlockRamp(idx) {
+  if (idx === 0) return true;
+  const prev = state.ramps[idx - 1];
+  return prev.unlocked && prev.level >= 5;
+}
+function canUpgradeRamp(idx) {
+  const r = state.ramps[idx];
+  if (!r.unlocked || r.level >= 10) return false;
+  if (idx === 0) return true;
+  const prev = state.ramps[idx - 1];
+  if (r.level >= 5 && prev.level < 10) return false;
+  return true;
+}
+
+// ==================== 4. THREE.JS СЦЕНА И ПРОЦЕДУРНЫЕ PBR-ТЕКСТУРЫ ====================
+function bootGameEngine() {
+  if (!window.THREE) {
+    document.getElementById("mp-status-text").textContent = "Ошибка загрузки 3D-движка (проверь сеть)";
+    return;
+  }
+const container = document.getElementById("canvas-container");
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 140);
+let renderer;
+
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+} catch (e) {
+  renderer = new THREE.WebGLRenderer({ antialias: false });
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+container.appendChild(renderer.domElement);
+
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.72);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.85);
+dirLight.position.set(-12, 24, 14);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.set(1024, 1024);
+dirLight.shadow.camera.near = 2;
+dirLight.shadow.camera.far = 65;
+const d = 18;
+dirLight.shadow.camera.left = -d;
+dirLight.shadow.camera.right = d;
+dirLight.shadow.camera.top = d;
+dirLight.shadow.camera.bottom = -d;
+scene.add(dirLight);
+
+function createFloorTexture(floorHex, lineHex) {
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 512;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = floorHex;
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 4500; i++) {
+    ctx.fillStyle = Math.random() > 0.5 ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.04)";
+    ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  }
+  ctx.strokeStyle = "rgba(0,0,0,0.22)";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(2, 2, 508, 508);
+  ctx.beginPath();
+  ctx.moveTo(256, 0); ctx.lineTo(256, 512);
+  ctx.moveTo(0, 256); ctx.lineTo(512, 256);
+  ctx.stroke();
+
+  ctx.strokeStyle = lineHex;
+  ctx.lineWidth = 5;
+  ctx.strokeRect(14, 14, 484, 484);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 6);
+  return tex;
+}
+
+function createPaperRollTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#f5efe6";
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = "#e2d6c5";
+  ctx.lineWidth = 2;
+  for (let y = 8; y < 256; y += 10) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y); ctx.stroke();
+  }
+  return new THREE.CanvasTexture(c);
+}
+
+const rollSideTex = createPaperRollTexture();
+const floorMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 });
+const wallMat = new THREE.MeshStandardMaterial({ roughness: 0.7 });
+
+const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), floorMat);
+floorMesh.rotation.x = -Math.PI / 2;
+floorMesh.receiveShadow = true;
+scene.add(floorMesh);
+
+const wallsGroup = new THREE.Group();
+const backWall = new THREE.Mesh(new THREE.BoxGeometry(24.6, 3.2, 0.5), wallMat);
+backWall.position.set(0, 1.6, -12.25);
+const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 3.2, 24.6), wallMat);
+leftWall.position.set(-12.25, 1.6, 0);
+const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 3.2, 24.6), wallMat);
+rightWall.position.set(12.25, 1.6, 0);
+wallsGroup.add(backWall, leftWall, rightWall);
+scene.add(wallsGroup);
+
+function applyMapTheme(levelNum) {
+  const theme = MAP_THEMES[(levelNum - 1) % MAP_THEMES.length];
+  floorMat.map = createFloorTexture(theme.floor, theme.line);
+  floorMat.needsUpdate = true;
+  wallMat.color.set(theme.wall);
+  ambientLight.color.setHex(theme.light);
+  scene.background = new THREE.Color(theme.fog);
+  scene.fog = new THREE.Fog(theme.fog, 26, 52);
+  document.getElementById("settings-map-name").textContent = `Карта ${((levelNum - 1) % 20) + 1}/20: ${theme.name}`;
+}
+applyMapTheme(1);
+
+// ==================== 5. ОБЪЕКТЫ СКЛАДА: СТАНОК, ПАЛЛЕТ, РАМПЫ, ИГРОКИ, ПЫЛЕСОС ====================
+const machineGroup = new THREE.Group();
+const machineBody = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.2, 4.4), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 }));
+machineBody.position.set(-8.5, 1.1, -3);
+machineBody.castShadow = true;
+const machineDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 2.8, 20), new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.4, roughness: 0.3 }));
+machineDrum.rotation.z = Math.PI / 2;
+machineDrum.position.set(-8.5, 2.3, -3);
+machineGroup.add(machineBody, machineDrum);
+scene.add(machineGroup);
+
+const palletPos = new THREE.Vector3(-5.2, 0, -3);
+const palletMesh = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.22, 3.6), new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.9 }));
+palletMesh.position.set(palletPos.x, 0.11, palletPos.z);
+palletMesh.receiveShadow = true;
+scene.add(palletMesh);
+
+const palletRing = new THREE.Mesh(
+  new THREE.RingGeometry(1.75, 1.95, 32),
+  new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide })
+);
+palletRing.rotation.x = -Math.PI / 2;
+palletRing.position.set(palletPos.x, 0.03, palletPos.z);
+scene.add(palletRing);
+
+const rollGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.44, 16);
+const rollCoreGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.45, 12);
+const rollMat = new THREE.MeshStandardMaterial({ map: rollSideTex, roughness: 0.65 });
+const rollCoreMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
+
+function createRollMesh() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(rollGeo, rollMat);
+  body.castShadow = true;
+  const core = new THREE.Mesh(rollCoreGeo, rollCoreMat);
+  g.add(body, core);
+  return g;
+}
+
+const palletRolls = [];
+const looseRolls = [];
+
+function spawnRollOnPallet() {
+  if (palletRolls.length >= 36) return;
+  const m = createRollMesh();
+  const idx = palletRolls.length;
+  const col = idx % 3;
+  const row = Math.floor(idx / 3) % 3;
+  const layer = Math.floor(idx / 9);
+  m.position.set(
+    palletPos.x - 0.8 + col * 0.8,
+    0.44 + layer * 0.44,
+    palletPos.z - 0.9 + row * 0.9
+  );
+  scene.add(m);
+  palletRolls.push(m);
+}
+for (let i = 0; i < 12; i++) spawnRollOnPallet();
+
+const rampVisuals = [];
+state.ramps.forEach((r, idx) => {
+  const group = new THREE.Group();
+  group.position.set(r.x, 0, r.z);
+
+  const dropRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.15, 1.35, 32),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+  );
+  dropRing.rotation.x = -Math.PI / 2;
+  dropRing.position.set(-1.6, 0.03, 0);
+
+  const upRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.95, 1.12, 32),
+    new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide })
+  );
+  upRing.rotation.x = -Math.PI / 2;
+  upRing.position.set(-1.6, 0.03, -2.1);
+
+  const botRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.85, 1.02, 32),
+    new THREE.MeshBasicMaterial({ color: 0xfb923c, side: THREE.DoubleSide })
+  );
+  botRing.rotation.x = -Math.PI / 2;
+  botRing.position.set(-4.0, 0.03, 0);
+
+  const gate = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.6, 3.2), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+  gate.position.set(1.5, 1.3, 0);
+
+  const truck = new THREE.Group();
+  const trailer = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.0, 2.2), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }));
+  trailer.position.set(3.2, 1.15, 0);
+  trailer.castShadow = true;
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.6, 2.0), new THREE.MeshStandardMaterial({ color: idx % 2 === 0 ? 0x0284c7 : 0xd97706 }));
+  cab.position.set(5.3, 0.95, 0);
+  truck.add(trailer, cab);
+
+  group.add(dropRing, upRing, botRing, gate, truck);
+  scene.add(group);
+  rampVisuals.push({ group, dropRing, upRing, botRing, truck, upTimer: 0, botTimer: 0, dropTimer: 0 });
+});
+
+function createCharacterMesh(bodyColor, hatColor) {
+  const g = new THREE.Group();
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 1.05, 16), new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.5 }));
+  torso.position.y = 0.55;
+  torso.castShadow = true;
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 16), new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.4 }));
+  head.position.y = 1.32;
+  head.castShadow = true;
+
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.34, 0.16, 16), new THREE.MeshStandardMaterial({ color: hatColor }));
+  cap.position.y = 1.54;
+
+  const stackPivot = new THREE.Group();
+  stackPivot.position.set(0, 0.9, 0.48);
+
+  g.add(torso, head, cap, stackPivot);
+  return { root: g, stackPivot };
+}
+
+const player1 = createCharacterMesh(0x06b6d4, 0x0284c7);
+player1.root.position.set(-2, 0, 1);
+scene.add(player1.root);
+const p1Stack = [];
+let p1Sway = { x: 0, z: 0, vx: 0, vz: 0 };
+let p1SlipTimer = 0;
+let lastMoveDir = new THREE.Vector2(0, 0);
+
+const player2 = createCharacterMesh(0xf43f5e, 0xbe123c);
+player2.root.position.set(-2, 0, 3);
+player2.root.visible = false;
+scene.add(player2.root);
+const p2Stack = [];
+let p2TargetPos = new THREE.Vector3(-2, 0, 3);
+let p2TargetRot = 0;
+let p2RemoteCount = 0;
+let p2RemoteName = "Друг";
+let p2SwayX = 0, p2SwayZ = 0;
+let ramCooldown = 0;
+
+const rampBots = [];
+function spawnRampBot(rampIdx) {
+  const r = state.ramps[rampIdx];
+  const b = createCharacterMesh(0xf59e0b, 0x78350f);
+  b.root.position.set(r.x - 2.5, 0, r.z);
+  scene.add(b.root);
+  rampBots.push({ rampIdx, mesh: b, stack: [], state: "toPallet", loadTimer: 0 });
+}
+
+const vacuum = {
+  mesh: new THREE.Group(),
+  pos: new THREE.Vector3(0, 0, 2),
+  dir: new THREE.Vector2(0.8, 0.6).normalize(),
+  mode: "wash",
+  timer: 14,
+  trailTimer: 0,
+  trails: []
+};
+const vacBody = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.65, 0.24, 24), new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.3 }));
+vacBody.position.y = 0.12;
+const vacLed = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.26, 16), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+vacLed.position.y = 0.13;
+vacuum.mesh.add(vacBody, vacLed);
+scene.add(vacuum.mesh);
+
+const trailGeo = new THREE.CircleGeometry(0.55, 16);
+const trailMatBase = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.48, side: THREE.DoubleSide });
+
+function spawnSlipperyTrail(x, z) {
+  const m = new THREE.Mesh(trailGeo, trailMatBase.clone());
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(x, 0.02, z);
+  scene.add(m);
+  vacuum.trails.push({ mesh: m, life: 7.5 });
+}
+
+// ==================== 6. ОЗВУЧКА НЕЛЕПЫХ ДЕЙСТВИЙ И 3D-ОБЛАЧКА ====================
+const PHRASES_FALL = [
+  "Ой бля, всё рассыпал!",
+  "Нихуя себе поворот!",
+  "Сука, я только собрал!",
+  "Да ёб твою мать, опять!",
+  "Руки из жопы, блядь!"
+];
+const PHRASES_RAM = [
+  "Ебать ты лох! Смотри куда прёшь!",
+  "Куда прёшь, слепошарый?!",
+  "Опа, халявные рулоны подъехали!",
+  "Под ноги смотри, блядь!",
+  "С дороги, мешок с бумагой!"
+];
+const customAudioUrls = { fall: null, ram: null };
+
+function loadCustomAudio(type, input) {
+  if (input.files && input.files[0]) {
+    customAudioUrls[type] = URL.createObjectURL(input.files[0]);
+    showSpeechBubble(player1.root.position, "Звук загружен!");
+  }
+}
+
+function showSpeechBubble(worldPos, text) {
+  const el = document.createElement("div");
+  el.className = "speech-bubble";
+  el.textContent = text;
+  document.getElementById("bubbles-layer").appendChild(el);
+
+  const start = performance.now();
+  function track() {
+    const dt = (performance.now() - start) / 1000;
+    if (dt > 2.6) { el.remove(); return; }
+    const v = worldPos.clone().add(new THREE.Vector3(0, 2.3, 0)).project(camera);
+    el.style.left = ((v.x * 0.5 + 0.5) * window.innerWidth) + "px";
+    el.style.top = ((-v.y * 0.5 + 0.5) * window.innerHeight) + "px";
+    requestAnimationFrame(track);
+  }
+  track();
+}
+
+function triggerFunnySpeech(type = "fall", force = false) {
+  const list = type === "ram" ? PHRASES_RAM : PHRASES_FALL;
+  const text = list[Math.floor(Math.random() * list.length)];
+  showSpeechBubble(player1.root.position, text);
+
+  if (customAudioUrls[type]) {
+    const a = new Audio(customAudioUrls[type]);
+    a.play().catch(() => {});
+    return;
+  }
+  if ("speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "ru-RU";
+      u.rate = 1.12;
+      u.pitch = 1.05;
+      window.speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+}
+
+function scatterPlayerStack(countToDrop = null) {
+  const dropCount = countToDrop === null ? p1Stack.length : Math.min(countToDrop, p1Stack.length);
+  if (dropCount <= 0) return;
+
+  for (let i = 0; i < dropCount; i++) {
+    const roll = p1Stack.pop();
+    player1.stackPivot.remove(roll);
+    const angle = i * 0.85;
+    const dist = 0.9 + (i % 6) * 0.35;
+    const rx = THREE.MathUtils.clamp(player1.root.position.x + Math.cos(angle) * dist, -10.5, 10.5);
+    const rz = THREE.MathUtils.clamp(player1.root.position.z + Math.sin(angle) * dist, -10.5, 10.5);
+    roll.position.set(rx, 0.24, rz);
+    roll.rotation.set(Math.PI / 2, angle, 0);
+    scene.add(roll);
+    looseRolls.push(roll);
+  }
+  p1Sway = { x: 0, z: 0, vx: 0, vz: 0 };
+}
+
+// ==================== 7. FIREBASE REALTIME SYNC + WEBRTC ГОЛОСОВОЙ ЧАТ ====================
+const mp = {
+  room: (startRoomParam || "SKLAD-DRUZYA").toUpperCase().replace(/[^A-Z0-9_-]/g, ""),
+  myId: "p_" + Math.random().toString(36).slice(2, 10),
+  role: "solo",
+  connected: false,
+  pc: null,
+  localStream: null,
+  micEnabled: false,
+  pollTimer: null,
+  syncTimer: null,
+  processedSignals: new Set(),
+  lastRamId: 0
+};
+document.getElementById("mp-room-input").value = mp.room;
+document.getElementById("mp-my-name").textContent = myPlayerName;
+document.getElementById("score-p1-name").textContent = myPlayerName;
+
+const RTC_CONFIG = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+    {
+      urls: "turn:a.relay.metered.ca:80",
+      username: "e8dd65b92f6dde431a3d0a1a",
+      credential: "uWdWNmkhvyqTEAcO"
+    },
+    {
+      urls: "turn:a.relay.metered.ca:443?transport=tcp",
+      username: "e8dd65b92f6dde431a3d0a1a",
+      credential: "uWdWNmkhvyqTEAcO"
+    }
+  ]
+};
+
+async function fbReq(path, method = "GET", body = null) {
+  const opts = { method, headers: { "Content-Type": "application/json" } };
+  if (body !== null) opts.body = JSON.stringify(body);
+  const res = await fetch(`${FIREBASE_DB_URL}/rooms/${mp.room}${path}.json`, opts);
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return await res.json();
+}
+
+function setMpStatus(text, colorClass, dotColor) {
+  const el = document.getElementById("mp-status-text");
+  el.textContent = text;
+  el.className = `text-xs font-extrabold mt-0.5 ${colorClass}`;
+  document.getElementById("mp-dot").className = `w-2 h-2 rounded-full ${dotColor}`;
+}
+
+function cleanupRtc() {
+  if (mp.pollTimer) clearInterval(mp.pollTimer);
+  if (mp.syncTimer) clearInterval(mp.syncTimer);
+  if (mp.pc) { try { mp.pc.close(); } catch (e) {} mp.pc = null; }
+  mp.connected = false;
+  mp.processedSignals.clear();
+  if (window.__setPeerVisible) window.__setPeerVisible(false);
+  document.getElementById("coop-scoreboard").classList.add("hidden");
+  document.getElementById("mp-peer-badge").textContent = "Ждём напарника...";
+}
+
+function sendP2P(obj) {
+  if (!mp.connected) return;
+  if (obj.type === "rammed") {
+    fbReq(`/events/${mp.myId}`, "POST", { type: "rammed", ts: Date.now() }).catch(() => {});
+  } else if (obj.type === "guest_action") {
+    fbReq(`/actions`, "POST", obj).catch(() => {});
+  }
+}
+
+function createVoicePeerConnection(isHost) {
+  const pc = new RTCPeerConnection(RTC_CONFIG);
+  mp.pc = pc;
+
+  if (mp.localStream) {
+    mp.localStream.getTracks().forEach(t => pc.addTrack(t, mp.localStream));
+  }
+
+  pc.ontrack = (ev) => {
+    const audioEl = document.getElementById("remote-voice-audio");
+    if (audioEl.srcObject !== ev.streams[0]) {
+      audioEl.srcObject = ev.streams[0];
+      audioEl.play().catch(() => {});
+    }
+  };
+
+  pc.onicecandidate = (ev) => {
+    if (ev.candidate) {
+      fbReq(`/voice/${mp.myId}`, "POST", { type: "ice", candidate: ev.candidate }).catch(() => {});
+    }
+  };
+  return pc;
+}
+
+async function initFirebaseRoom() {
+  cleanupRtc();
+  setMpStatus("Подключение к Firebase...", "text-amber-400", "bg-amber-400");
+
+  try {
+    const roomData = await fbReq("");
+    const now = Date.now();
+    const hostAlive = roomData && roomData.host && (now - roomData.host.ts < 15000) && roomData.host.id !== mp.myId;
+
+    if (!hostAlive) {
+      mp.role = "host";
+      document.getElementById("mp-role-badge").textContent = "Хост (Игрок 1)";
+      await fbReq("", "PUT", {
+        host: { id: mp.myId, name: myPlayerName, ts: now, x: -2, z: 1, rot: 0, stack: 0, sx: 0, sz: 0 },
+        guest: null,
+        voice: null,
+        actions: null,
+        events: null
+      });
+      setMpStatus(`Комната ${mp.room} создана! Ждём друга...`, "text-sky-400", "bg-sky-400");
+
+      let voiceOfferSentFor = null;
+      mp.pollTimer = setInterval(async () => {
+        try {
+          const data = await fbReq("");
+          if (!data) return;
+          const tNow = Date.now();
+
+          if (data.guest && data.guest.id && (tNow - data.guest.ts < 12000)) {
+            if (!mp.connected) {
+              mp.connected = true;
+              setMpStatus(`В сети: ${data.guest.name || "Друг"} (Ты Хост)`, "text-emerald-400", "bg-emerald-400");
+              document.getElementById("mp-peer-badge").textContent = "Друг на складе!";
+              document.getElementById("coop-scoreboard").classList.remove("hidden");
+            }
+            if (window.__applyRemotePeer) window.__applyRemotePeer(data.guest);
+
+            // Голосовой WebRTC оффер при подключении гостя
+            if (voiceOfferSentFor !== data.guest.id) {
+              voiceOfferSentFor = data.guest.id;
+              const pc = createVoicePeerConnection(true);
+              const offer = await pc.createOffer({ offerToReceiveAudio: true });
+              await pc.setLocalDescription(offer);
+              await fbReq(`/voice/${mp.myId}`, "POST", { type: "offer", sdp: offer });
+            }
+
+            // Обработка голосовых ответов и ICE от гостя
+            if (data.voice && data.voice[data.guest.id] && mp.pc) {
+              for (const [k, sig] of Object.entries(data.voice[data.guest.id])) {
+                if (mp.processedSignals.has(k)) continue;
+                mp.processedSignals.add(k);
+                if (sig.type === "answer" && mp.pc.signalingState !== "stable") {
+                  await mp.pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
+                } else if (sig.type === "ice" && sig.candidate) {
+                  await mp.pc.addIceCandidate(new RTCIceCandidate(sig.candidate)).catch(() => {});
+                }
+              }
+            }
+
+            // Обработка событий тарана от гостя
+            if (data.events && data.events[data.guest.id]) {
+              for (const [ek, ev] of Object.entries(data.events[data.guest.id])) {
+                if (mp.processedSignals.has(ek)) continue;
+                mp.processedSignals.add(ek);
+                if (ev.type === "rammed" && window.__onRammedByPeer) window.__onRammedByPeer();
+              }
+            }
+
+            // Обработка действий гостя (разгрузка / покупка рамп)
+            if (data.actions) {
+              for (const [ak, act] of Object.entries(data.actions)) {
+                if (mp.processedSignals.has(ak)) continue;
+                mp.processedSignals.add(ak);
+                if (window.__onGuestAction) window.__onGuestAction(act);
+              }
+            }
+          } else if (mp.connected) {
+            mp.connected = false;
+            voiceOfferSentFor = null;
+            if (window.__setPeerVisible) window.__setPeerVisible(false);
+            setMpStatus(`Друг вышел. Ждём в ${mp.room}...`, "text-sky-400", "bg-sky-400");
+            document.getElementById("mp-peer-badge").textContent = "Ждём напарника...";
+          }
+        } catch (e) {}
+      }, 280);
+
+    } else {
+      mp.role = "guest";
+      const hostId = roomData.host.id;
+      document.getElementById("mp-role-badge").textContent = "Гость (Игрок 2)";
+      await fbReq("/guest", "PUT", { id: mp.myId, name: myPlayerName, ts: now, x: -2, z: 3, rot: 0, stack: 0, sx: 0, sz: 0 });
+
+      mp.connected = true;
+      setMpStatus(`Подключено к ${roomData.host.name || "Друг"}!`, "text-emerald-400", "bg-emerald-400");
+      document.getElementById("mp-peer-badge").textContent = "Вы на одном складе!";
+      document.getElementById("coop-scoreboard").classList.remove("hidden");
+      if (window.__applyRemotePeer) window.__applyRemotePeer(roomData.host);
+
+      const pc = createVoicePeerConnection(false);
+
+      mp.pollTimer = setInterval(async () => {
+        try {
+          const data = await fbReq("");
+          if (!data || !data.host) return;
+          if (window.__applyRemotePeer) window.__applyRemotePeer(data.host);
+          if (data.world && window.__applyHostWorldState) window.__applyHostWorldState(data.world);
+
+          // Голосовой сигналинг от Хоста
+          if (data.voice && data.voice[hostId] && mp.pc) {
+            for (const [k, sig] of Object.entries(data.voice[hostId])) {
+              if (mp.processedSignals.has(k)) continue;
+              mp.processedSignals.add(k);
+              if (sig.type === "offer") {
+                await mp.pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
+                const answer = await mp.pc.createAnswer();
+                await mp.pc.setLocalDescription(answer);
+                await fbReq(`/voice/${mp.myId}`, "POST", { type: "answer", sdp: answer });
+              } else if (sig.type === "ice" && sig.candidate) {
+                await mp.pc.addIceCandidate(new RTCIceCandidate(sig.candidate)).catch(() => {});
+              }
+            }
+          }
+
+          // События тарана от Хоста
+          if (data.events && data.events[hostId]) {
+            for (const [ek, ev] of Object.entries(data.events[hostId])) {
+              if (mp.processedSignals.has(ek)) continue;
+              mp.processedSignals.add(ek);
+              if (ev.type === "rammed" && window.__onRammedByPeer) window.__onRammedByPeer();
+            }
+          }
+        } catch (e) {}
+      }, 280);
+    }
+
+    // Периодическая отправка своих координат в Firebase (раз в 250 мс)
+    mp.syncTimer = setInterval(() => {
+      if (!window.__getLocalSyncPayload) return;
+      const payload = window.__getLocalSyncPayload();
+      const node = mp.role === "host" ? "/host" : "/guest";
+      fbReq(node, "PATCH", payload).catch(() => {});
+      if (mp.role === "host" && mp.connected && window.__getHostWorldPayload) {
+        fbReq("/world", "PUT", window.__getHostWorldPayload()).catch(() => {});
+      }
+    }, 250);
+
+  } catch (err) {
+    setMpStatus("Ошибка связи с Firebase (проверь интернет)", "text-rose-400", "bg-rose-500");
+  }
+}
+
+function joinCustomRoom() {
+  const val = document.getElementById("mp-room-input").value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  if (!val) return;
+  mp.room = val;
+  document.getElementById("mp-room-input").value = val;
+  initFirebaseRoom();
+}
+
+function reconnectRoom() {
+  initFirebaseRoom();
+}
+
+async function toggleVoiceChat() {
+  const hudBtn = document.getElementById("btn-mic-hud");
+  const modBtn = document.getElementById("btn-voice-modal");
+  const badge = document.getElementById("voice-status-badge");
+
+  if (!mp.micEnabled) {
+    try {
+      mp.localStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+      mp.micEnabled = true;
+      hudBtn.textContent = "🎙️";
+      hudBtn.classList.add("mic-pulse", "text-emerald-400", "border-emerald-400");
+      modBtn.textContent = "🔇 Выключить микрофон";
+      modBtn.className = "btn-press w-full py-2.5 rounded-xl bg-rose-500 text-white font-black text-xs";
+      badge.textContent = "Микрофон ВКЛ (Говорите)";
+      badge.className = "text-[11px] font-bold text-emerald-400";
+
+      if (mp.pc) {
+        mp.localStream.getTracks().forEach(t => mp.pc.addTrack(t, mp.localStream));
+        const offer = await mp.pc.createOffer({ offerToReceiveAudio: true });
+        await mp.pc.setLocalDescription(offer);
+        await fbReq(`/voice/${mp.myId}`, "POST", { type: "offer", sdp: offer });
+      }
+    } catch (e) {
+      alert("Браузер не дал доступ к микрофону. Проверьте разрешения Telegram / Safari.");
+    }
+  } else {
+    if (mp.localStream) {
+      mp.localStream.getTracks().forEach(t => t.stop());
+      mp.localStream = null;
+    }
+    mp.micEnabled = false;
+    hudBtn.textContent = "🔇";
+    hudBtn.classList.remove("mic-pulse", "text-emerald-400", "border-emerald-400");
+    modBtn.textContent = "🎙️ Включить микрофон";
+    modBtn.className = "btn-press w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs";
+    badge.textContent = "Микрофон выкл";
+    badge.className = "text-[11px] font-bold text-slate-400";
+  }
+}
+
+function inviteTelegram() {
+  const botLink = `https://t.me/Skladpaperbot/game?startapp=${encodeURIComponent(mp.room)}`;
+  const shareText = `Залетай на склад рулонов! Комната: ${mp.room}`;
+  if (tg && tg.openTelegramLink) {
+    tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(botLink)}&text=${encodeURIComponent(shareText)}`);
+  } else {
+    copyInviteLink();
+  }
+}
+
+function copyInviteLink() {
+  const link = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(mp.room)}`;
+  navigator.clipboard?.writeText(link).catch(() => {});
+  alert("Ссылка-приглашение скопирована:\n" + link);
+}
+
+// ==================== 8. МОБИЛЬНЫЙ ПЛАВАЮЩИЙ ДЖОЙСТИК ====================
+const joyZone = document.getElementById("joystick-zone");
+const joyBase = document.getElementById("joystick-base");
+const joyKnob = document.getElementById("joystick-knob");
+const joyState = { active: false, id: null, startX: 0, startY: 0, dx: 0, dy: 0 };
+
+function updateJoySetting(key, val) {
+  state.joy[key] = parseFloat(val);
+  if (key === "sens") document.getElementById("val-sens").textContent = val + "x";
+  if (key === "opac") {
+    document.getElementById("val-opac").textContent = Math.round(val * 100) + "%";
+    joyBase.style.opacity = val;
+  }
+}
+
+joyZone.addEventListener("pointerdown", (e) => {
+  if (joyState.active) return;
+  joyState.active = true;
+  joyState.id = e.pointerId;
+  joyState.startX = e.clientX;
+  joyState.startY = e.clientY;
+  joyState.dx = 0;
+  joyState.dy = 0;
+
+  joyBase.style.left = e.clientX + "px";
+  joyBase.style.top = e.clientY + "px";
+  joyBase.style.opacity = state.joy.opac;
+  joyBase.style.display = "block";
+  joyKnob.style.transform = "translate(-50%, -50%)";
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (!joyState.active || e.pointerId !== joyState.id) return;
+  const maxR = 48;
+  let rx = (e.clientX - joyState.startX) * state.joy.sens;
+  let ry = (e.clientY - joyState.startY) * state.joy.sens;
+  const dist = Math.hypot(rx, ry);
+  if (dist > maxR) {
+    rx = (rx / dist) * maxR;
+    ry = (ry / dist) * maxR;
+  }
+  joyKnob.style.transform = `translate(calc(-50% + ${rx}px), calc(-50% + ${ry}px))`;
+  joyState.dx = dist > 5 ? rx / maxR : 0;
+  joyState.dy = dist > 5 ? ry / maxR : 0;
+});
+
+function releaseJoystick(e) {
+  if (!joyState.active || (e.pointerId !== undefined && e.pointerId !== joyState.id)) return;
+  joyState.active = false;
+  joyState.id = null;
+  joyState.dx = 0;
+  joyState.dy = 0;
+  joyBase.style.display = "none";
+}
+window.addEventListener("pointerup", releaseJoystick);
+window.addEventListener("pointercancel", releaseJoystick);
+
+const keys = {};
+window.addEventListener("keydown", e => keys[e.code] = true);
+window.addEventListener("keyup", e => keys[e.code] = false);
+
+// ==================== 9. 3D-ПОДПИСИ НАД РАМПАМИ И ИГРОКАМИ ====================
+const labelsLayer = document.getElementById("labels-layer");
+const rampLabels = state.ramps.map((r, idx) => {
+  const dropEl = document.createElement("div");
+  dropEl.className = "world-label text-[10px] font-black text-sky-300 bg-slate-900/80 px-2 py-0.5 rounded-md border border-sky-400/40";
+  const upEl = document.createElement("div");
+  upEl.className = "world-label text-[10px] font-black text-emerald-300 bg-slate-900/85 px-2 py-0.5 rounded-md border border-emerald-400/50";
+  const botEl = document.createElement("div");
+  botEl.className = "world-label text-[10px] font-black text-amber-300 bg-slate-900/85 px-2 py-0.5 rounded-md border border-amber-400/50";
+  labelsLayer.append(dropEl, upEl, botEl);
+  return { dropEl, upEl, botEl };
+});
+
+const p1NameLabel = document.createElement("div");
+p1NameLabel.className = "world-label text-[11px] font-black text-cyan-300 drop-shadow";
+p1NameLabel.textContent = myPlayerName;
+const p2NameLabel = document.createElement("div");
+p2NameLabel.className = "world-label text-[11px] font-black text-rose-300 drop-shadow";
+labelsLayer.append(p1NameLabel, p2NameLabel);
+
+function projectToScreen(vec3, el) {
+  const v = vec3.clone().project(camera);
+  if (v.z > 1) { el.style.opacity = "0"; return; }
+  el.style.opacity = "1";
+  el.style.left = ((v.x * 0.5 + 0.5) * window.innerWidth) + "px";
+  el.style.top = ((-v.y * 0.5 + 0.5) * window.innerHeight) + "px";
+}
+
+// ==================== 10. ЛОГИКА ПОКУПОК, УЛУЧШЕНИЙ И СМЕНЫ УРОВНЯ ====================
+function handleRampAction(idx, sub) {
+  const r = state.ramps[idx];
+  if (mp.role === "guest") {
+    sendP2P({ type: "guest_action", action: "buy_ramp", rampIdx: idx, sub });
+    return;
+  }
+  if (sub === "up") {
+    if (!r.unlocked) {
+      if (canUnlockRamp(idx) && state.money >= r.unlockCost) {
+        state.money -= r.unlockCost;
+        r.unlocked = true;
+        r.level = 1;
+      }
+    } else if (canUpgradeRamp(idx)) {
+      const cost = getRampUpgradeCost(r);
+      if (state.money >= cost) {
+        state.money -= cost;
+        r.level += 1;
+      }
+    }
+  } else if (sub === "bot") {
+    if (r.unlocked && !r.hasBot && state.money >= r.botCost) {
+      state.money -= r.botCost;
+      r.hasBot = true;
+      spawnRampBot(idx);
+    }
+  }
+  checkLevelVictory();
+}
+
+function checkLevelVictory() {
+  if (state.levelCompleted) return;
+  const allMaxed = state.ramps.every(r => r.unlocked && r.level >= 10 && r.hasBot);
+  if (allMaxed) {
+    state.levelCompleted = true;
+    const mvpEl = document.getElementById("victory-coop-mvp");
+    if (mp.connected) {
+      mvpEl.classList.remove("hidden");
+      const winner = state.scoreP1 >= state.scoreP2 ? myPlayerName : p2RemoteName;
+      mvpEl.textContent = `🏅 Лучший грузчик смены: ${winner} (${state.scoreP1} vs ${state.scoreP2} рул.)`;
+    }
+    openModal("modal-victory");
+  }
+}
+
+function nextLevel() {
+  state.level = (state.level % 20) + 1;
+  state.levelCompleted = false;
+  state.scoreP1 = 0;
+  state.scoreP2 = 0;
+  const scale = Math.pow(1.45, state.level - 1);
+  state.ramps.forEach((r, idx) => {
+    r.unlocked = idx === 0;
+    r.level = idx === 0 ? 1 : 0;
+    r.hasBot = false;
+    r.unlockCost = Math.floor([0, 420, 1450, 4200][idx] * scale);
+    r.botCost = Math.floor([140, 350, 900, 2200][idx] * scale);
+    r.baseUpCost = Math.floor([95, 220, 520, 1200][idx] * scale);
+  });
+  while (rampBots.length) {
+    const b = rampBots.pop();
+    scene.remove(b.mesh.root);
+  }
+  applyMapTheme(state.level);
+  closeModals();
+}
+
+function changeLevelTheme(delta) {
+  state.level = ((state.level - 1 + delta + 20) % 20) + 1;
+  applyMapTheme(state.level);
+}
+
+function renderUpgradesModal() {
+  const list = document.getElementById("upgrades-list");
+  list.innerHTML = "";
+  for (const [key, u] of Object.entries(state.upgrades)) {
+    const cost = getUpgradeCost(u);
+    const maxed = u.level >= u.max;
+    const row = document.createElement("div");
+    row.className = "bg-slate-900 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2";
+    row.innerHTML = `
+      <div>
+        <div class="text-xs font-black text-white">${u.name} <span class="text-amber-400">Ур.${u.level}/${u.max}</span></div>
+        <div class="text-[11px] text-slate-400">${u.desc}</div>
+      </div>
+      <button ${maxed || state.money < cost ? "disabled" : ""} onclick="buyUpgrade('${key}')"
+        class="btn-press px-3 py-2 rounded-xl font-black text-xs ${maxed ? "bg-slate-800 text-slate-500" : state.money >= cost ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-400"}">
+        ${maxed ? "МАКС" : "$" + cost}
+      </button>`;
+    list.appendChild(row);
+  }
+}
+
+function buyUpgrade(key) {
+  const u = state.upgrades[key];
+  const cost = getUpgradeCost(u);
+  if (u.level < u.max && state.money >= cost) {
+    state.money -= cost;
+    u.level++;
+    renderUpgradesModal();
+  }
+}
+
+function renderBotsModal() {
+  const list = document.getElementById("bots-talents-list");
+  list.innerHTML = "";
+  for (const [key, t] of Object.entries(state.botTalents)) {
+    const cost = getUpgradeCost(t);
+    const maxed = t.level >= t.max;
+    const row = document.createElement("div");
+    row.className = "bg-slate-900 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2";
+    row.innerHTML = `
+      <div>
+        <div class="text-xs font-black text-white">${t.name} <span class="text-sky-400">Ур.${t.level}/${t.max}</span></div>
+        <div class="text-[11px] text-slate-400">${t.desc}</div>
+      </div>
+      <button ${maxed || state.money < cost ? "disabled" : ""} onclick="buyBotTalent('${key}')"
+        class="btn-press px-3 py-2 rounded-xl font-black text-xs ${maxed ? "bg-slate-800 text-slate-500" : state.money >= cost ? "bg-sky-400 text-slate-950" : "bg-slate-800 text-slate-400"}">
+        ${maxed ? "МАКС" : "$" + cost}
+      </button>`;
+    list.appendChild(row);
+  }
+}
+
+function buyBotTalent(key) {
+  const t = state.botTalents[key];
+  const cost = getUpgradeCost(t);
+  if (t.level < t.max && state.money >= cost) {
+    state.money -= cost;
+    t.level++;
+    renderBotsModal();
+  }
+}
+
+function openModal(id) {
+  closeModals();
+  if (id === "modal-upgrades") renderUpgradesModal();
+  if (id === "modal-bots") renderBotsModal();
+  document.getElementById(id).classList.add("open");
+}
+function closeModals() {
+  document.querySelectorAll(".modal-backdrop").forEach(m => m.classList.remove("open"));
+}
+
+// ==================== 11. ГЛАВНЫЙ ИГРОВОЙ ЦИКЛ ====================
+let machineSpawnTimer = 0;
+let dropCool = 0;
+let netSyncTimer = 0;
+let hostStateTimer = 0;
+
+function updateHud() {
+  document.getElementById("hud-money").textContent = Math.floor(state.money).toLocaleString("ru-RU");
+  document.getElementById("hud-level").textContent = `Ур. ${state.level}/20`;
+  document.getElementById("hud-stack").textContent = `${p1Stack.length} / ${getMaxCapacity()}`;
+  document.getElementById("score-p1").textContent = state.scoreP1;
+  document.getElementById("score-p2").textContent = state.scoreP2;
+
+  let pts = 0;
+  state.ramps.forEach(r => { pts += r.level + (r.hasBot ? 1 : 0); });
+  const pct = Math.min(100, Math.round((pts / 44) * 100));
+  document.getElementById("hud-progress-pct").textContent = pct + "%";
+  document.getElementById("hud-progress-bar").style.width = pct + "%";
+}
+
+let lastTime = performance.now();
+function animate(now) {
+  window.__setPeerVisible = (v) => { player2.root.visible = v; };
+  window.__applyRemotePeer = (peer) => {
+    if (!peer) return;
+    player2.root.visible = true;
+    p2RemoteName = peer.name || "Друг";
+    document.getElementById("score-p2-name").textContent = p2RemoteName;
+    if (typeof peer.x === "number") p2TargetPos.set(peer.x, 0, peer.z);
+    if (typeof peer.rot === "number") p2TargetRot = peer.rot;
+    p2RemoteCount = peer.stack || 0;
+    p2SwayX = peer.sx || 0;
+    p2SwayZ = peer.sz || 0;
+  };
+  window.__applyHostWorldState = (msg) => {
+    if (mp.role !== "guest" || !msg) return;
+    state.money = msg.money;
+    state.scoreP1 = msg.scoreGuest;
+    state.scoreP2 = msg.scoreHost;
+    if (msg.level !== state.level) {
+      state.level = msg.level;
+      applyMapTheme(state.level);
+    }
+    if (msg.ramps) {
+      msg.ramps.forEach((rm, i) => {
+        const r = state.ramps[i];
+        r.unlocked = rm.u;
+        r.level = rm.l;
+        if (rm.b && !r.hasBot) { r.hasBot = true; spawnRampBot(i); }
+      });
+    }
+    updateHud();
+  };
+  window.__onRammedByPeer = () => {
+    if (p1Stack.length > 0) {
+      scatterPlayerStack(Math.ceil(p1Stack.length * 0.7));
+      p1SlipTimer = 0.8;
+      triggerFunnySpeech("ram");
+    }
+  };
+  window.__onGuestAction = (msg) => {
+    if (mp.role !== "host" || !msg) return;
+    if (msg.action === "deliver") {
+      const r = state.ramps[msg.rampIdx];
+      if (r && r.unlocked) {
+        const earn = getRollPrice() * (1 + (r.level - 1) * 0.25);
+        state.money += Math.floor(earn);
+        state.scoreP2 += 1;
+        r.truckProgress = Math.min(1, r.truckProgress + 0.15);
+      }
+    } else if (msg.action === "buy_ramp") {
+      handleRampAction(msg.rampIdx, msg.sub);
+    }
+  };
+  window.__getLocalSyncPayload = () => ({
+    id: mp.myId,
+    name: myPlayerName,
+    ts: Date.now(),
+    x: Number(player1.root.position.x.toFixed(2)),
+    z: Number(player1.root.position.z.toFixed(2)),
+    rot: Number(player1.root.rotation.y.toFixed(2)),
+    stack: p1Stack.length,
+    sx: Number(p1Sway.x.toFixed(2)),
+    sz: Number(p1Sway.z.toFixed(2))
+  });
+  window.__getHostWorldPayload = () => ({
+    money: Math.floor(state.money),
+    level: state.level,
+    scoreHost: state.scoreP1,
+    scoreGuest: state.scoreP2,
+    ramps: state.ramps.map(r => ({ u: r.unlocked, l: r.level, b: r.hasBot }))
+  });
+
+  requestAnimationFrame(animate);
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+
+  const spawnInterval = Math.max(0.28, 1.15 - (state.upgrades.conveyor.level - 1) * 0.08);
+  machineSpawnTimer += dt;
+  machineDrum.rotation.x += dt * 3;
+  if (machineSpawnTimer >= spawnInterval) {
+    machineSpawnTimer = 0;
+    spawnRollOnPallet();
+  }
+
+  let mx = joyState.dx;
+  let mz = joyState.dy;
+  if (keys["KeyW"] || keys["ArrowUp"]) mz -= 1;
+  if (keys["KeyS"] || keys["ArrowDown"]) mz += 1;
+  if (keys["KeyA"] || keys["ArrowLeft"]) mx -= 1;
+  if (keys["KeyD"] || keys["ArrowRight"]) mx += 1;
+
+  const mag = Math.hypot(mx, mz);
+  if (mag > 1) { mx /= mag; mz /= mag; }
+
+  const speed = getPlayerSpeed() * (p1SlipTimer > 0 ? 1.35 : 1);
+  if (p1SlipTimer > 0) p1SlipTimer -= dt;
+
+  player1.root.position.x = THREE.MathUtils.clamp(player1.root.position.x + mx * speed * dt, -10.8, 10.8);
+  player1.root.position.z = THREE.MathUtils.clamp(player1.root.position.z + mz * speed * dt, -10.8, 10.8);
+
+  if (mag > 0.08) {
+    const targetRot = Math.atan2(mx, mz);
+    player1.root.rotation.y = targetRot;
+  }
+
+  let inSafeZone = player1.root.position.distanceTo(palletPos) < 2.3;
+  let activeDropRampIdx = -1;
+  state.ramps.forEach((r, idx) => {
+    if (!r.unlocked) return;
+    const dropPoint = new THREE.Vector3(r.x - 1.6, 0, r.z);
+    if (player1.root.position.distanceTo(dropPoint) < 1.65) {
+      inSafeZone = true;
+      activeDropRampIdx = idx;
+    }
+  });
+
+  const capNorm = Math.min(1.35, p1Stack.length / 18);
+  if (inSafeZone || p1Stack.length <= 4) {
+    p1Sway.x = THREE.MathUtils.lerp(p1Sway.x, 0, dt * 12);
+    p1Sway.z = THREE.MathUtils.lerp(p1Sway.z, 0, dt * 12);
+  } else {
+    const turnDeltaX = mx - lastMoveDir.x;
+    const turnDeltaZ = mz - lastMoveDir.y;
+    p1Sway.x += (-turnDeltaX * 0.42 - mx * 0.015) * capNorm;
+    p1Sway.z += (-turnDeltaZ * 0.42 - mz * 0.015) * capNorm;
+    p1Sway.x = THREE.MathUtils.lerp(p1Sway.x, 0, dt * 4.5);
+    p1Sway.z = THREE.MathUtils.lerp(p1Sway.z, 0, dt * 4.5);
+  }
+  lastMoveDir.set(mx, mz);
+
+  const swayMag = Math.hypot(p1Sway.x, p1Sway.z);
+  const stabilityPct = Math.max(0, Math.round((1 - Math.min(1, swayMag / 0.88)) * 100));
+  const balText = document.getElementById("hud-balance-text");
+  const balBar = document.getElementById("hud-balance-bar");
+  balBar.style.width = stabilityPct + "%";
+  if (stabilityPct > 55) {
+    balText.textContent = "Баланс: Норма";
+    balText.className = "text-emerald-400";
+    balBar.className = "h-full bg-emerald-400 transition-all duration-100";
+  } else if (stabilityPct > 25) {
+    balText.textContent = "Баланс: Качает!";
+    balText.className = "text-amber-400";
+    balBar.className = "h-full bg-amber-400 transition-all duration-100";
+  } else {
+    balText.textContent = "ОПАСНОСТЬ!";
+    balText.className = "text-rose-400";
+    balBar.className = "h-full bg-rose-500 transition-all duration-100";
+  }
+
+  if (swayMag >= 0.88 && !inSafeZone && p1Stack.length > 5) {
+    scatterPlayerStack();
+    triggerFunnySpeech("fall");
+  }
+
+  p1Stack.forEach((roll, i) => {
+    const h = i * 0.36;
+    const bend = Math.pow(i / Math.max(1, p1Stack.length), 1.4);
+    roll.position.set(p1Sway.x * bend * 0.9, h, p1Sway.z * bend * 0.9);
+    roll.rotation.set(p1Sway.z * bend * 0.5, 0, -p1Sway.x * bend * 0.5);
+  });
+
+  if (p1Stack.length < getMaxCapacity()) {
+    if (player1.root.position.distanceTo(palletPos) < 2.25 && palletRolls.length > 0) {
+      const r = palletRolls.pop();
+      scene.remove(r);
+      r.rotation.set(0, 0, 0);
+      player1.stackPivot.add(r);
+      p1Stack.push(r);
+    }
+    for (let i = looseRolls.length - 1; i >= 0; i--) {
+      if (p1Stack.length >= getMaxCapacity()) break;
+      if (player1.root.position.distanceTo(looseRolls[i].position) < 1.65) {
+        const r = looseRolls.splice(i, 1)[0];
+        scene.remove(r);
+        r.rotation.set(0, 0, 0);
+        player1.stackPivot.add(r);
+        p1Stack.push(r);
+      }
+    }
+  }
+
+  let isCombo = false;
+  if (activeDropRampIdx !== -1 && mp.connected) {
+    const r = state.ramps[activeDropRampIdx];
+    const dropPoint = new THREE.Vector3(r.x - 1.6, 0, r.z);
+    if (player2.root.position.distanceTo(dropPoint) < 1.8) isCombo = true;
+  }
+  document.getElementById("combo-badge").classList.toggle("hidden", !isCombo);
+
+  dropCool -= dt;
+  if (activeDropRampIdx !== -1 && p1Stack.length > 0 && dropCool <= 0) {
+    dropCool = isCombo ? 0.06 : 0.12;
+    const roll = p1Stack.pop();
+    player1.stackPivot.remove(roll);
+    const r = state.ramps[activeDropRampIdx];
+
+    if (mp.role === "guest") {
+      sendP2P({ type: "guest_action", action: "deliver", rampIdx: activeDropRampIdx });
+    } else {
+      const earn = getRollPrice() * (1 + (r.level - 1) * 0.25) * (isCombo ? 1.25 : 1);
+      state.money += Math.floor(earn);
+      state.scoreP1 += 1;
+      r.truckProgress = Math.min(1, r.truckProgress + 0.14);
+    }
+  }
+
+  state.ramps.forEach((r, idx) => {
+    const vis = rampVisuals[idx];
+    const lbl = rampLabels[idx];
+
+    vis.dropRing.visible = r.unlocked;
+    vis.truck.visible = r.unlocked;
+    vis.botRing.visible = r.unlocked && !r.hasBot;
+    vis.upRing.visible = !r.unlocked ? canUnlockRamp(idx) : r.level < 10;
+
+    if (r.truckProgress >= 1) {
+      r.truckTimer += dt * 4;
+      vis.truck.position.x = Math.sin(r.truckTimer) * 4.5;
+      if (r.truckTimer >= Math.PI) {
+        r.truckTimer = 0;
+        r.truckProgress = 0;
+        vis.truck.position.x = 0;
+      }
+    }
+
+    const upPos = new THREE.Vector3(r.x - 1.6, 0, r.z - 2.1);
+    const botPos = new THREE.Vector3(r.x - 4.0, 0, r.z);
+    const dropPos = new THREE.Vector3(r.x - 1.6, 0, r.z);
+
+    if (vis.upRing.visible && player1.root.position.distanceTo(upPos) < 1.15) {
+      vis.upTimer += dt;
+      if (vis.upTimer >= 0.65) {
+        vis.upTimer = 0;
+        handleRampAction(idx, "up");
+      }
+    } else {
+      vis.upTimer = 0;
+    }
+
+    if (vis.botRing.visible && player1.root.position.distanceTo(botPos) < 1.05) {
+      vis.botTimer += dt;
+      if (vis.botTimer >= 0.65) {
+        vis.botTimer = 0;
+        handleRampAction(idx, "bot");
+      }
+    } else {
+      vis.botTimer = 0;
+    }
+
+    if (r.unlocked) {
+      lbl.dropEl.textContent = `РАМПА #${idx + 1} • УР.${r.level}/10`;
+      projectToScreen(dropPos.clone().add(new THREE.Vector3(0, 0.6, 0)), lbl.dropEl);
+    } else {
+      lbl.dropEl.style.opacity = "0";
+    }
+
+    if (!r.unlocked) {
+      if (canUnlockRamp(idx)) {
+        lbl.upEl.textContent = `ОТКРЫТЬ $${r.unlockCost}`;
+        projectToScreen(upPos.clone().add(new THREE.Vector3(0, 0.5, 0)), lbl.upEl);
+      } else {
+        lbl.upEl.textContent = `Нужна Рампа #${idx} Ур.5`;
+        projectToScreen(upPos.clone().add(new THREE.Vector3(0, 0.5, 0)), lbl.upEl);
+      }
+    } else if (r.level < 10) {
+      if (canUpgradeRamp(idx)) {
+        lbl.upEl.textContent = `АПГРЕЙД $${getRampUpgradeCost(r)}`;
+      } else {
+        lbl.upEl.textContent = `Нужна Рампа #${idx} Ур.10`;
+      }
+      projectToScreen(upPos.clone().add(new THREE.Vector3(0, 0.5, 0)), lbl.upEl);
+    } else {
+      lbl.upEl.style.opacity = "0";
+    }
+
+    if (vis.botRing.visible) {
+      lbl.botEl.textContent = `БОТ $${r.botCost}`;
+      projectToScreen(botPos.clone().add(new THREE.Vector3(0, 0.5, 0)), lbl.botEl);
+    } else {
+      lbl.botEl.style.opacity = "0";
+    }
+  });
+
+  const botSpeed = 4.2 * (1 + (state.botTalents.speed.level - 1) * 0.15);
+  const botCap = 3 + state.botTalents.capacity.level;
+  const botLoadDelay = Math.max(0.08, 0.35 - (state.botTalents.loadSpeed.level - 1) * 0.03);
+
+  rampBots.forEach(b => {
+    const r = state.ramps[b.rampIdx];
+    const target = b.state === "toPallet" ? palletPos : new THREE.Vector3(r.x - 1.6, 0, r.z);
+    const toT = target.clone().sub(b.mesh.root.position);
+    toT.y = 0;
+    const d = toT.length();
+    if (d > 0.9) {
+      toT.normalize();
+      b.mesh.root.position.addScaledVector(toT, botSpeed * dt);
+      b.mesh.root.rotation.y = Math.atan2(toT.x, toT.z);
+    } else {
+      b.loadTimer += dt;
+      if (b.state === "toPallet") {
+        if (b.stack.length < botCap && palletRolls.length > 0 && b.loadTimer >= 0.12) {
+          b.loadTimer = 0;
+          const roll = palletRolls.pop();
+          scene.remove(roll);
+          roll.rotation.set(0, 0, 0);
+          roll.position.set(0, b.stack.length * 0.36, 0);
+          b.mesh.stackPivot.add(roll);
+          b.stack.push(roll);
+        } else if (b.stack.length >= botCap || (palletRolls.length === 0 && b.stack.length > 0)) {
+          b.state = "toRamp";
+        }
+      } else {
+        if (b.stack.length > 0 && b.loadTimer >= botLoadDelay) {
+          b.loadTimer = 0;
+          const roll = b.stack.pop();
+          b.mesh.stackPivot.remove(roll);
+          if (mp.role !== "guest") {
+            state.money += Math.floor(getRollPrice() * (1 + (r.level - 1) * 0.25));
+            r.truckProgress = Math.min(1, r.truckProgress + 0.12);
+          }
+        } else if (b.stack.length === 0) {
+          b.state = "toPallet";
+        }
+      }
+    }
+  });
+
+  vacuum.timer -= dt;
+  if (vacuum.timer <= 0) {
+    vacuum.mode = vacuum.mode === "wash" ? "collect" : "wash";
+    vacuum.timer = 13;
+    const banner = document.getElementById("vacuum-banner");
+    if (vacuum.mode === "wash") {
+      vacLed.material.color.setHex(0x38bdf8);
+      banner.innerHTML = "<span>🤖 Пылесос: Моет полы (осторожно, след!)</span>";
+      banner.className = "mx-auto mb-1.5 w-fit hud-pill rounded-full px-3 py-0.5 text-[11px] font-bold text-sky-300 flex items-center gap-1.5";
+    } else {
+      vacLed.material.color.setHex(0x4ade80);
+      banner.innerHTML = "<span>🤖 Пылесос: Собирает потерянные рулоны!</span>";
+      banner.className = "mx-auto mb-1.5 w-fit hud-pill rounded-full px-3 py-0.5 text-[11px] font-bold text-emerald-300 flex items-center gap-1.5";
+    }
+  }
+
+  const vacSpeed = (vacuum.mode === "collect" ? 3.8 : 2.7) * (1 + (state.botTalents.magnet.level - 1) * 0.14);
+  if (vacuum.mode === "collect" && looseRolls.length > 0) {
+    const targetRoll = looseRolls[0];
+    const toR = targetRoll.position.clone().sub(vacuum.pos);
+    toR.y = 0;
+    if (toR.length() > 0.6) {
+      toR.normalize();
+      vacuum.pos.addScaledVector(toR, vacSpeed * dt);
+    } else {
+      const collected = looseRolls.shift();
+      scene.remove(collected);
+      spawnRollOnPallet();
+    }
+  } else {
+    vacuum.pos.x += vacuum.dir.x * vacSpeed * dt;
+    vacuum.pos.z += vacuum.dir.y * vacSpeed * dt;
+    if (Math.abs(vacuum.pos.x) > 9.5) vacuum.dir.x *= -1;
+    if (Math.abs(vacuum.pos.z) > 9.5) vacuum.dir.y *= -1;
+    if (Math.random() < 0.015) {
+      const ang = Math.random() * Math.PI * 2;
+      vacuum.dir.set(Math.cos(ang), Math.sin(ang));
+    }
+    if (vacuum.mode === "wash") {
+      vacuum.trailTimer += dt;
+      if (vacuum.trailTimer >= 0.45) {
+        vacuum.trailTimer = 0;
+        spawnSlipperyTrail(vacuum.pos.x, vacuum.pos.z);
+      }
+    }
+  }
+  vacuum.mesh.position.copy(vacuum.pos);
+
+  for (let i = vacuum.trails.length - 1; i >= 0; i--) {
+    const tr = vacuum.trails[i];
+    tr.life -= dt;
+    tr.mesh.material.opacity = Math.max(0, (tr.life / 7.5) * 0.48);
+    if (tr.life <= 0) {
+      scene.remove(tr.mesh);
+      vacuum.trails.splice(i, 1);
+      continue;
+    }
+    if (p1SlipTimer <= 0 && !inSafeZone && p1Stack.length > 2 && player1.root.position.distanceTo(tr.mesh.position) < 0.72) {
+      p1SlipTimer = 1.1;
+      scatterPlayerStack();
+      triggerFunnySpeech("fall");
+    }
+  }
+
+  if (ramCooldown > 0) ramCooldown -= dt;
+  if (mp.connected) {
+    player2.root.position.lerp(p2TargetPos, dt * 14);
+    player2.root.rotation.y = p2TargetRot;
+
+    while (p2Stack.length < p2RemoteCount) {
+      const r = createRollMesh();
+      player2.stackPivot.add(r);
+      p2Stack.push(r);
+    }
+    while (p2Stack.length > p2RemoteCount) {
+      const r = p2Stack.pop();
+      player2.stackPivot.remove(r);
+    }
+    p2Stack.forEach((roll, i) => {
+      const bend = Math.pow(i / Math.max(1, p2Stack.length), 1.4);
+      roll.position.set(p2SwayX * bend * 0.9, i * 0.36, p2SwayZ * bend * 0.9);
+    });
+
+    if (ramCooldown <= 0 && mag > 0.5 && player1.root.position.distanceTo(player2.root.position) < 0.95) {
+      ramCooldown = 2.5;
+      sendP2P({ type: "rammed" });
+      triggerFunnySpeech("ram");
+    }
+
+    netSyncTimer += dt;
+    if (netSyncTimer >= 0.05) {
+      netSyncTimer = 0;
+      sendP2P({
+        type: "pos",
+        x: Number(player1.root.position.x.toFixed(2)),
+        z: Number(player1.root.position.z.toFixed(2)),
+        rot: Number(player1.root.rotation.y.toFixed(2)),
+        stack: p1Stack.length,
+        sx: Number(p1Sway.x.toFixed(2)),
+        sz: Number(p1Sway.z.toFixed(2))
+      });
+    }
+
+    if (mp.role === "host") {
+      hostStateTimer += dt;
+      if (hostStateTimer >= 0.35) {
+        hostStateTimer = 0;
+        sendP2P({
+          type: "state",
+          money: Math.floor(state.money),
+          level: state.level,
+          scoreHost: state.scoreP1,
+          scoreGuest: state.scoreP2,
+          ramps: state.ramps.map(r => ({ u: r.unlocked, l: r.level, b: r.hasBot }))
+        });
+      }
+    }
+  }
+
+  const aspect = window.innerWidth / window.innerHeight;
+  const zoomDist = aspect < 0.75 ? 16.5 : 13.0;
+  const camTarget = new THREE.Vector3(
+    THREE.MathUtils.clamp(player1.root.position.x, -6.5, 6.5),
+    0,
+    THREE.MathUtils.clamp(player1.root.position.z, -6.5, 6.5)
+  );
+  camera.position.lerp(new THREE.Vector3(camTarget.x - zoomDist * 0.62, zoomDist * 1.15, camTarget.z + zoomDist * 0.85), dt * 6);
+  camera.lookAt(camTarget);
+
+  projectToScreen(player1.root.position.clone().add(new THREE.Vector3(0, 1.9, 0)), p1NameLabel);
+  if (player2.root.visible) {
+    p2NameLabel.textContent = p2RemoteName;
+    projectToScreen(player2.root.position.clone().add(new THREE.Vector3(0, 1.9, 0)), p2NameLabel);
+  } else {
+    p2NameLabel.style.opacity = "0";
+  }
+
+  updateHud();
+  renderer.render(scene, camera);
+}
+
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+window.openModal = openModal;
+  window.closeModals = closeModals;
+  window.toggleVoiceChat = toggleVoiceChat;
+  window.reconnectRoom = reconnectRoom;
+  window.joinCustomRoom = joinCustomRoom;
+  window.inviteTelegram = inviteTelegram;
+  window.copyInviteLink = copyInviteLink;
+  window.updateJoySetting = updateJoySetting;
+  window.changeLevelTheme = changeLevelTheme;
+  window.triggerFunnySpeech = triggerFunnySpeech;
+  window.loadCustomAudio = loadCustomAudio;
+  window.buyUpgrade = buyUpgrade;
+  window.buyBotTalent = buyBotTalent;
+  window.nextLevel = nextLevel;
+
+  requestAnimationFrame(animate);
+}
+
+// Загрузчик Three.js с автоматическим переключением зеркал (unpkg -> jsdelivr -> cdnjs)
+(function loadThreeWithFallback(idx) {
+  if (window.THREE) { bootGameEngine(); return; }
+  if (idx >= window.__THREE_SOURCES.length) {
+    alert("Не удалось загрузить 3D-движок Three.js. Попробуйте переключить Wi-Fi / LTE.");
+    return;
+  }
+  const s = document.createElement("script");
+  s.src = window.__THREE_SOURCES[idx];
+  s.onload = () => bootGameEngine();
+  s.onerror = () => loadThreeWithFallback(idx + 1);
+  document.head.appendChild(s);
+})(0);
+
+// Запуск подключения к Firebase сразу независимо от 3D
+initFirebaseRoom();
+</script>
+<script>
+window.openModal = function(id) {
+  document.querySelectorAll(".modal-backdrop").forEach(m => m.classList.remove("open"));
+  const el = document.getElementById(id);
+  if (el) el.classList.add("open");
+};
+window.closeModals = function() {
+  document.querySelectorAll(".modal-backdrop").forEach(m => m.classList.remove("open"));
+};
+</script>
+</body>
+</html>
